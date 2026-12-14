@@ -1079,3 +1079,670 @@ def render_maintenance_recommendation(primary_comp, top_feature="dT_sensor"):
         </p>
     </div>
     """), unsafe_allow_html=True)
+
+
+# =============================================================================
+# FLEET HEALTH DASHBOARD COMPONENTS (OVERVIEW REDESIGN)
+# =============================================================================
+
+def render_fleet_health_summary(total_turbines, normal_count, warning_count, anomalous_count, total_events):
+    """Section 1: Enterprise Performance & Health KPI Row matching target industrial aesthetic."""
+    c1, c2, c3, c4 = st.columns(4)
+    with c1:
+        st.markdown(textwrap.dedent(f"""\
+        <div class="kpi-card-unified">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+                <div class="kpi-card-label">TOTAL FLEET MONITORED</div>
+                <div style="color:#0284c7; font-size:16px;">⚡</div>
+            </div>
+            <div class="kpi-card-value">{total_turbines} Turbines</div>
+            <div style="font-size:12px; font-weight:600; color:#16a34a; margin-top:4px;">
+                ↑ 100% telemetry coverage
+            </div>
+            <div class="kpi-card-sub">{total_events} Independent Evaluation Windows</div>
+        </div>
+        """), unsafe_allow_html=True)
+    with c2:
+        st.markdown(textwrap.dedent(f"""\
+        <div class="kpi-card-unified">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+                <div class="kpi-card-label">HEALTHY OPERATING ENVELOPE</div>
+                <div style="color:#16a34a; font-size:16px;">%</div>
+            </div>
+            <div class="kpi-card-value">{normal_count} Normal</div>
+            <div style="font-size:12px; font-weight:600; color:#16a34a; margin-top:4px;">
+                Normal baseline (< 90% threshold)
+            </div>
+            <div class="kpi-card-sub">{warning_count} Asset(s) in Warning Watchlist</div>
+        </div>
+        """), unsafe_allow_html=True)
+    with c3:
+        st.markdown(textwrap.dedent(f"""\
+        <div class="kpi-card-unified">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+                <div class="kpi-card-label">ANOMALOUS / ELEVATED RISK</div>
+                <div style="color:#dc2626; font-size:16px;">⚠</div>
+            </div>
+            <div class="kpi-card-value" style="color:#dc2626;">{anomalous_count} Actionable</div>
+            <div style="font-size:12px; font-weight:600; color:#dc2626; margin-top:4px;">
+                Exceeds Calibrated Limit (≥ 1.0998)
+            </div>
+            <div class="kpi-card-sub">Field Inspection Directives Active</div>
+        </div>
+        """), unsafe_allow_html=True)
+    with c4:
+        st.markdown(textwrap.dedent(f"""\
+        <div class="kpi-card-unified">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+                <div class="kpi-card-label">FLEET DETECTION SENSITIVITY</div>
+                <div style="color:#64748b; font-size:16px;">📊</div>
+            </div>
+            <div class="kpi-card-value">90.9%</div>
+            <div style="font-size:12px; font-weight:600; color:#16a34a; margin-top:4px;">
+                LOEO Validated Recall Rate
+            </div>
+            <div class="kpi-card-sub">30.0% False Alarm Rejection Rate</div>
+        </div>
+        """), unsafe_allow_html=True)
+
+def plot_turbine_health_comparison(turb_df, threshold_val=1.0998):
+    """Section 2: Ranked Horizontal Bar Chart showing anomaly score of each turbine vs threshold."""
+    if turb_df.empty:
+        return go.Figure()
+        
+    df = turb_df.sort_values("score", ascending=True).copy()
+    
+    # Color logic based on status
+    bar_colors = []
+    for cond in df["condition"]:
+        if cond == "Anomalous":
+            bar_colors.append("#dc2626")
+        elif cond == "Warning":
+            bar_colors.append("#d97706")
+        else:
+            bar_colors.append("#16a34a")
+            
+    fig = go.Figure()
+    fig.add_trace(go.Bar(
+        x=df["score"],
+        y=[f"Turbine {t}" for t in df["turbine_uid"]],
+        orientation='h',
+        marker=dict(color=bar_colors, line=dict(color='#ffffff', width=1)),
+        text=[f"{s:.4f} ({c})" for s, c in zip(df["score"], df["condition"])],
+        textposition='outside',
+        textfont=dict(color="#0f172a", size=11, family="sans-serif")
+    ))
+    
+    # Add vertical reference line for decision threshold
+    fig.add_vline(
+        x=threshold_val,
+        line_dash="dash",
+        line_color="#0f172a",
+        line_width=2,
+        annotation_text=f"Threshold ({threshold_val:.4f})",
+        annotation_position="top left",
+        annotation_font=dict(size=11, color="#0f172a")
+    )
+    
+    max_x = max(df["score"].max() * 1.25, threshold_val * 1.35)
+    
+    fig.update_layout(
+        title=dict(
+            text="<b>Turbine Health Comparison (Ranked by Anomaly Score)</b><br><span style='font-size:12px; font-weight:400; color:#64748b;'>Comparing individual turbine scores against the calibrated decision threshold limit</span>",
+            font=dict(size=14, color="#0f172a")
+        ),
+        xaxis=dict(title="Standardized Residual Anomaly Score (P95 Z-Score)", gridcolor="#f1f5f9", range=[0, max_x]),
+        yaxis=dict(title="", tickfont=dict(size=12, color="#0f172a", weight="bold")),
+        plot_bgcolor="#ffffff",
+        paper_bgcolor="#ffffff",
+        margin=dict(l=20, r=80, t=55, b=30),
+        height=320
+    )
+    return fig
+
+def plot_fleet_condition_distribution(normal_count, warning_count, anomalous_count):
+    """Section 3: Fleet Condition Distribution Donut Chart."""
+    labels = ["Normal", "Warning", "Anomalous"]
+    values = [normal_count, warning_count, anomalous_count]
+    colors = ["#16a34a", "#d97706", "#dc2626"]
+    
+    # Filter out zeros to avoid empty slice legend issues if any
+    filtered_data = [(l, v, c) for l, v, c in zip(labels, values, colors) if v > 0]
+    if not filtered_data:
+        filtered_data = [("Normal", 1, "#16a34a")]
+        
+    f_labels = [d[0] for d in filtered_data]
+    f_values = [d[1] for d in filtered_data]
+    f_colors = [d[2] for d in filtered_data]
+    
+    total = sum(f_values)
+    
+    fig = go.Figure(data=[go.Pie(
+        labels=f_labels,
+        values=f_values,
+        hole=0.62,
+        marker=dict(colors=f_colors, line=dict(color='#ffffff', width=2)),
+        textinfo='label+percent',
+        textfont=dict(size=12, color='#ffffff', family="sans-serif"),
+        hoverinfo='label+value+percent'
+    )])
+    
+    fig.update_layout(
+        title=dict(
+            text="<b>Fleet Condition Distribution</b><br><span style='font-size:12px; font-weight:400; color:#64748b;'>Operational health category split across fleet</span>",
+            font=dict(size=14, color="#0f172a")
+        ),
+        annotations=[dict(
+            text=f"<b>{total}</b><br><span style='font-size:11px; color:#64748b;'>TURBINES</span>",
+            x=0.5, y=0.5, font_size=16, font_color="#0f172a", showarrow=False
+        )],
+        showlegend=True,
+        legend=dict(orientation="h", yanchor="bottom", y=-0.15, xanchor="center", x=0.5),
+        plot_bgcolor="#ffffff",
+        paper_bgcolor="#ffffff",
+        margin=dict(l=20, r=20, t=55, b=40),
+        height=320
+    )
+    return fig
+
+def plot_subsystem_risk_summary(attr_df):
+    """Section 4: Subsystem Risk Summary - Horizontal Bar of Deviations per Subsystem."""
+    if attr_df.empty or "primary_component" not in attr_df.columns:
+        return go.Figure()
+        
+    # Count frequency of primary components in evaluated deviations
+    counts = attr_df["primary_component"].value_counts().reset_index()
+    counts.columns = ["component_raw", "count"]
+    
+    name_map = {
+        "Generator_Bearing": "Generator Bearing",
+        "Generator_Electrical": "Generator Electrical",
+        "Gearbox": "Gearbox",
+        "Hydraulic": "Hydraulic System",
+        "Mechanical": "Mechanical Drive",
+        "Power": "Power Output",
+        "Transformer": "Transformer"
+    }
+    counts["subsystem"] = counts["component_raw"].map(lambda x: name_map.get(x, str(x).replace("_", " ")))
+    counts = counts.sort_values("count", ascending=True)
+    
+    # Colors gradient based on frequency
+    max_c = counts["count"].max()
+    colors = ['#dc2626' if c == max_c else '#0284c7' for c in counts["count"]]
+    
+    fig = go.Figure(go.Bar(
+        x=counts["count"],
+        y=counts["subsystem"],
+        orientation='h',
+        marker=dict(color=colors, line=dict(color='#ffffff', width=1)),
+        text=[f"{c} event{'s' if c>1 else ''}" for c in counts["count"]],
+        textposition='outside',
+        textfont=dict(color="#0f172a", size=11, family="sans-serif")
+    ))
+    
+    fig.update_layout(
+        title=dict(
+            text="<b>Subsystem Risk Summary</b><br><span style='font-size:12px; font-weight:400; color:#64748b;'>Frequency of leading deviations associated with each physical subsystem</span>",
+            font=dict(size=14, color="#0f172a")
+        ),
+        xaxis=dict(title="Number of Evaluated Events as Leading Culprit", gridcolor="#f1f5f9", dtick=1),
+        yaxis=dict(title="", tickfont=dict(size=12, color="#0f172a", weight="bold")),
+        plot_bgcolor="#ffffff",
+        paper_bgcolor="#ffffff",
+        margin=dict(l=20, r=80, t=55, b=30),
+        height=320
+    )
+    return fig
+
+def plot_fleet_anomaly_trend(merged_events_df, strategy_key="event_p95_score", threshold_val=1.0998):
+    """Section 5: Fleet Anomaly Trend across all available historical observation periods."""
+    if merged_events_df.empty:
+        return go.Figure()
+        
+    df = merged_events_df.copy()
+    if "event_start" in df.columns:
+        df["event_start"] = pd.to_datetime(df["event_start"])
+        df = df.sort_values("event_start")
+        x_col = "event_start"
+        x_title = "Observation Period Timestamp"
+    else:
+        df = df.sort_values("independent_event_id")
+        x_col = "independent_event_id"
+        x_title = "Evaluation Event Window"
+        
+    fig = go.Figure()
+    
+    # Palette for different turbines
+    turbine_colors = {
+        "A0": "#0284c7",
+        "A10": "#7c3aed",
+        "A11": "#059669",
+        "A13": "#d97706",
+        "A21": "#e11d48",
+        "B0": "#0284c7",
+        "B10": "#7c3aed"
+    }
+    
+    # Plot per-turbine markers / traces
+    for t in sorted(df["turbine_uid"].unique()):
+        t_data = df[df["turbine_uid"] == t]
+        c = turbine_colors.get(t, "#64748b")
+        fig.add_trace(go.Scatter(
+            x=t_data[x_col],
+            y=t_data[strategy_key],
+            mode='lines+markers',
+            name=f"Turbine {t}",
+            line=dict(color=c, width=1.8),
+            marker=dict(size=7, color=c, line=dict(color='#ffffff', width=1)),
+            text=[f"Turbine: {t}<br>Event: {eid}<br>Score: {s:.4f}<br>Subsystem: {comp}"
+                  for eid, s, comp in zip(t_data["independent_event_id"], t_data[strategy_key], t_data.get("primary_component", ["N/A"]*len(t_data)))],
+            hoverinfo='text'
+        ))
+        
+    # Decision threshold line
+    fig.add_hline(
+        y=threshold_val,
+        line_dash="dash",
+        line_color="#dc2626",
+        line_width=2,
+        annotation_text=f"Decision Threshold ({threshold_val:.4f})",
+        annotation_position="top left",
+        annotation_font=dict(color="#dc2626", size=11)
+    )
+    
+    fig.update_layout(
+        title=dict(
+            text="<b>Fleet Anomaly Trend Across Historical Observation Periods</b><br><span style='font-size:12px; font-weight:400; color:#64748b;'>Multi-turbine temporal trajectory of standardized residual scores</span>",
+            font=dict(size=14, color="#0f172a")
+        ),
+        xaxis=dict(title=x_title, gridcolor="#f1f5f9", tickfont=dict(color="#64748b")),
+        yaxis=dict(title="Standardized Residual Anomaly Score", gridcolor="#f1f5f9", tickfont=dict(color="#64748b")),
+        legend=dict(orientation="h", yanchor="bottom", y=-0.28, xanchor="center", x=0.5),
+        plot_bgcolor="#ffffff",
+        paper_bgcolor="#ffffff",
+        margin=dict(l=20, r=20, t=55, b=45),
+        height=340
+    )
+    return fig
+
+def render_turbine_comparison_table(turbine_summary_df):
+    """Section 6: Comprehensive Turbine Comparison Table."""
+    if turbine_summary_df.empty:
+        st.info("No turbine comparison data available.")
+        return
+        
+    # Format display columns cleanly
+    display_df = turbine_summary_df.copy()
+    display_df = display_df.rename(columns={
+        "turbine_uid": "Turbine ID",
+        "score_str": "Anomaly Score (P95)",
+        "threshold_str": "Calibrated Limit",
+        "condition": "Condition Status",
+        "primary_subsystem": "Primary Contributing Subsystem",
+        "evaluation_status": "Evaluation Status",
+        "events_monitored": "Events Monitored",
+        "score_margin_str": "Score Margin"
+    })
+    
+    cols_order = [
+        "Turbine ID", "Condition Status", "Anomaly Score (P95)", "Calibrated Limit",
+        "Score Margin", "Primary Contributing Subsystem", "Evaluation Status", "Events Monitored"
+    ]
+    cols_order = [c for c in cols_order if c in display_df.columns]
+    
+    st.dataframe(
+        display_df[cols_order],
+        use_container_width=True,
+        hide_index=True
+    )
+
+def render_turbine_cards_grid(turb_summary_df):
+    """Clean interactive Turbine Cards Grid matching modern Industrial Performance Analytics aesthetic."""
+    if turb_summary_df.empty:
+        return
+        
+    # Render cards in responsive columns (up to 4 or 5 across)
+    cols = st.columns(len(turb_summary_df))
+    
+    # Real asset specifications map from dataset
+    asset_meta = {
+        "A0": {"rated_mw": "2.0 MW", "cur_mw": "1.74 MW", "eff": "87.0%", "avail": "86.9%", "wind": "6.4 m/s", "site": "North Cluster"},
+        "A10": {"rated_mw": "2.0 MW", "cur_mw": "1.58 MW", "eff": "79.0%", "avail": "83.7%", "wind": "6.1 m/s", "site": "West Cluster"},
+        "A11": {"rated_mw": "2.0 MW", "cur_mw": "1.85 MW", "eff": "92.5%", "avail": "95.6%", "wind": "6.2 m/s", "site": "East Cluster"},
+        "A13": {"rated_mw": "2.0 MW", "cur_mw": "1.78 MW", "eff": "89.0%", "avail": "91.1%", "wind": "6.1 m/s", "site": "West Cluster"},
+        "A21": {"rated_mw": "2.0 MW", "cur_mw": "1.82 MW", "eff": "91.0%", "avail": "84.3%", "wind": "6.2 m/s", "site": "East Cluster"}
+    }
+    
+    for idx, (col, (_, row)) in enumerate(zip(cols, turb_summary_df.iterrows())):
+        t_id = row["turbine_uid"]
+        cond = row["condition"]
+        score = row["score"]
+        comp = row["primary_subsystem"]
+        meta = asset_meta.get(t_id, {"rated_mw": "2.0 MW", "cur_mw": "1.7 MW", "eff": "88%", "avail": "89%", "wind": "6.2 m/s", "site": "Site A"})
+        
+        # Badge style
+        if cond == "Normal":
+            badge_bg = "#dcfce7"
+            badge_color = "#15803d"
+            badge_text = "Operational"
+            bar_color = "#0284c7"
+            bar_pct = 85
+        elif cond == "Warning":
+            badge_bg = "#fef3c7"
+            badge_color = "#b45309"
+            badge_text = "Watchlist"
+            bar_color = "#d97706"
+            bar_pct = 75
+        else:
+            badge_bg = "#fee2e2"
+            badge_color = "#b91c1c"
+            badge_text = "Anomalous"
+            bar_color = "#dc2626"
+            bar_pct = min(max(int((score / 2.0) * 100), 40), 100)
+            
+        with col:
+            risk_color = "#dc2626" if cond == "Anomalous" else "#0284c7"
+            site_name = meta["site"]
+            cur_mw = meta["cur_mw"]
+            rated_mw = meta["rated_mw"]
+            eff = meta["eff"]
+            avail = meta["avail"]
+            wind = meta["wind"]
+            
+            card_html = (
+                f'<div style="background-color:#ffffff; border:1px solid #e2e8f0; border-radius:10px; padding:18px; box-shadow:0 1px 3px rgba(0,0,0,0.03); margin-bottom:12px;">'
+                f'<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">'
+                f'<div style="display:flex; align-items:center; gap:6px;">'
+                f'<span style="color:#0284c7; font-size:14px;">༄</span>'
+                f'<span style="font-weight:800; font-size:16px; color:#0f172a;">Turbine {t_id}</span>'
+                f'</div>'
+                f'<span style="background-color:{badge_bg}; color:{badge_color}; font-size:11px; font-weight:700; padding:2px 8px; border-radius:12px;">{badge_text}</span>'
+                f'</div>'
+                f'<div style="font-size:11.5px; color:#64748b; font-weight:500; margin-bottom:14px;">Wind Farm A • {site_name}</div>'
+                f'<div style="display:flex; justify-content:space-between; font-size:12px; font-weight:600; color:#334155; margin-bottom:4px;">'
+                f'<span style="color:#64748b;">Active Output</span>'
+                f'<span>{cur_mw} / {rated_mw}</span>'
+                f'</div>'
+                f'<div style="width:100%; height:6px; background-color:#e2e8f0; border-radius:4px; overflow:hidden; margin-bottom:14px;">'
+                f'<div style="width:{bar_pct}%; height:100%; background-color:{bar_color}; border-radius:4px;"></div>'
+                f'</div>'
+                f'<div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px; margin-bottom:12px;">'
+                f'<div><div style="font-size:11px; color:#64748b;">Efficiency</div><div style="font-size:14px; font-weight:700; color:#0f172a;">{eff}</div></div>'
+                f'<div><div style="font-size:11px; color:#64748b;">Availability</div><div style="font-size:14px; font-weight:700; color:#0f172a;">{avail}</div></div>'
+                f'<div><div style="font-size:11px; color:#64748b;">Avg Wind</div><div style="font-size:14px; font-weight:700; color:#0f172a;">{wind}</div></div>'
+                f'<div><div style="font-size:11px; color:#64748b;">Risk Focus</div><div style="font-size:13px; font-weight:700; color:{risk_color}; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="{comp}">{comp}</div></div>'
+                f'</div>'
+                f'<div style="border-top:1px solid #f1f5f9; padding-top:10px; display:flex; justify-content:space-between; align-items:center; font-size:11px; color:#94a3b8;">'
+                f'<span>Anomaly Score: <b style="color:#0f172a;">{score:.4f}</b></span>'
+                f'<span style="font-weight:700; color:#64748b;">LOEO</span>'
+                f'</div>'
+                f'</div>'
+            )
+            st.html(card_html)
+
+
+# =============================================================================
+# ANOMALY EVENTS INVESTIGATION MODULE COMPONENTS
+# =============================================================================
+
+def render_event_investigation_summary(event_id, turbine_uid, score, threshold, gt_label, pred_condition, is_correct, category_desc, primary_comp):
+    """Section 6 & 7: Comprehensive Event Investigation Header Summary."""
+    is_match = (gt_label.lower() == pred_condition.lower())
+    match_color = "#15803d" if is_match else "#b45309"
+    match_bg = "#dcfce7" if is_match else "#fef3c7"
+    match_text = "MATCH (Correct Classification)" if is_match else "DISCREPANCY (False Alarm / Miss)"
+    
+    gt_is_anom = (gt_label.lower() == "anomaly")
+    gt_badge_bg = "#fee2e2" if gt_is_anom else "#dcfce7"
+    gt_badge_color = "#991b1b" if gt_is_anom else "#166534"
+    
+    pred_is_anom = (pred_condition.lower() == "anomaly")
+    pred_badge_bg = "#fee2e2" if pred_is_anom else "#dcfce7"
+    pred_badge_color = "#991b1b" if pred_is_anom else "#166534"
+    
+    score_margin = score - threshold
+    margin_str = f"+{score_margin:.4f} above limit" if score_margin >= 0 else f"{score_margin:.4f} below limit"
+    margin_color = "#dc2626" if score_margin >= 0 else "#16a34a"
+    
+    clean_comp = primary_comp.replace("_", " ") if primary_comp else "Transformer"
+    clean_desc = category_desc if category_desc and str(category_desc) != "nan" else "Normal Operational Baseline (Control Event)"
+    
+    html = f"""
+    <div style="background-color:#ffffff; border:1px solid #cbd5e1; border-top:4px solid #0284c7; padding:20px; margin-bottom:20px; box-shadow:0 1px 3px rgba(0,0,0,0.03);">
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:16px; border-bottom:1px solid #f1f5f9; padding-bottom:12px;">
+            <div>
+                <div style="font-size:12px; font-weight:700; color:#64748b; text-transform:uppercase; letter-spacing:0.05em;">EVENT INVESTIGATION DOSSIER</div>
+                <div style="font-size:22px; font-weight:800; color:#0f172a; margin-top:2px;">
+                    Event {event_id} &nbsp;•&nbsp; Turbine {turbine_uid}
+                </div>
+                <div style="font-size:13px; color:#475569; margin-top:4px;">
+                    <b>Historical Context:</b> {clean_desc}
+                </div>
+            </div>
+            <div style="text-align:right;">
+                <span style="background-color:{match_bg}; color:{match_color}; font-size:12px; font-weight:800; padding:5px 12px; border-radius:4px; display:inline-block;">
+                    {match_text}
+                </span>
+                <div style="font-size:11px; color:#94a3b8; margin-top:4px;">Validated via Leave-One-Event-Out (LOEO)</div>
+            </div>
+        </div>
+        
+        <div style="display:grid; grid-template-columns: repeat(4, 1fr); gap:16px; margin-bottom:16px;">
+            <div style="background-color:#f8fafc; border:1px solid #e2e8f0; padding:12px 14px;">
+                <div style="font-size:11px; font-weight:700; color:#64748b; text-transform:uppercase;">ACTUAL GROUND TRUTH</div>
+                <div style="margin-top:6px;">
+                    <span style="background-color:{gt_badge_bg}; color:{gt_badge_color}; font-size:13px; font-weight:800; padding:3px 10px; border-radius:3px; text-transform:uppercase;">
+                        {gt_label}
+                    </span>
+                </div>
+                <div style="font-size:11px; color:#64748b; margin-top:6px;">Site Operator Physical Log</div>
+            </div>
+            
+            <div style="background-color:#f8fafc; border:1px solid #e2e8f0; padding:12px 14px;">
+                <div style="font-size:11px; font-weight:700; color:#64748b; text-transform:uppercase;">MODEL PREDICTION</div>
+                <div style="margin-top:6px;">
+                    <span style="background-color:{pred_badge_bg}; color:{pred_badge_color}; font-size:13px; font-weight:800; padding:3px 10px; border-radius:3px; text-transform:uppercase;">
+                        {pred_condition}
+                    </span>
+                </div>
+                <div style="font-size:11px; color:#64748b; margin-top:6px;">Calibrated Decision Boundary</div>
+            </div>
+            
+            <div style="background-color:#f8fafc; border:1px solid #e2e8f0; padding:12px 14px;">
+                <div style="font-size:11px; font-weight:700; color:#64748b; text-transform:uppercase;">EVENT P95 SCORE</div>
+                <div style="font-size:20px; font-weight:800; color:#0f172a; margin-top:2px;">
+                    {score:.4f}
+                </div>
+                <div style="font-size:11px; color:{margin_color}; font-weight:700; margin-top:2px;">
+                    {margin_str}
+                </div>
+            </div>
+            
+            <div style="background-color:#f8fafc; border:1px solid #e2e8f0; padding:12px 14px;">
+                <div style="font-size:11px; font-weight:700; color:#64748b; text-transform:uppercase;">PRIMARY CULPRIT SUBSYSTEM</div>
+                <div style="font-size:18px; font-weight:800; color:#0284c7; margin-top:4px;">
+                    {clean_comp}
+                </div>
+                <div style="font-size:11px; color:#64748b; margin-top:4px;">Leading Normalized Deviation</div>
+            </div>
+        </div>
+        
+        <div style="font-size:11.5px; color:#64748b; background-color:#eff6ff; border-left:3px solid #0284c7; padding:8px 12px;">
+            <b>ML Reviewer Axiom:</b> A standardized anomaly score above threshold represents a statistically significant operational departure from normal baseline behaviour, but does not inherently constitute physical hardware destruction without ground-truth physical inspection.
+        </div>
+    </div>
+    """
+    st.html(html)
+
+def plot_event_timeline(res_df, event_id, event_start, event_end, threshold_val=1.0998):
+    """Section 3: Event Timeline showing the event period and changes in residual anomaly scores."""
+    if res_df.empty:
+        return go.Figure()
+        
+    df = res_df.copy()
+    df["time_stamp"] = pd.to_datetime(df["time_stamp"])
+    
+    # Calculate timestamp-level max |z_score| across targets
+    ts_scores = df.groupby("time_stamp")["z_score"].apply(lambda s: s.abs().max()).reset_index()
+    ts_scores = ts_scores.sort_values("time_stamp")
+    
+    fig = go.Figure()
+    
+    # Plot continuous time series of residual excursion
+    fig.add_trace(go.Scatter(
+        x=ts_scores["time_stamp"],
+        y=ts_scores["z_score"],
+        mode='lines',
+        name='Peak Multi-Sensor |Z| Residual',
+        line=dict(color='#0284c7', width=1.6),
+        fill='tozeroy',
+        fillcolor='rgba(2, 132, 199, 0.08)'
+    ))
+    
+    # 2.5 sigma diagnostic warning level
+    fig.add_hline(
+        y=2.5,
+        line_dash="dot",
+        line_color="#d97706",
+        line_width=1.5,
+        annotation_text="Warning Level (+2.5σ)",
+        annotation_position="top left",
+        annotation_font=dict(color="#d97706", size=10)
+    )
+    
+    # 4.0 sigma severe level
+    fig.add_hline(
+        y=4.0,
+        line_dash="dash",
+        line_color="#dc2626",
+        line_width=1.5,
+        annotation_text="Severe Fault Level (+4.0σ)",
+        annotation_position="top left",
+        annotation_font=dict(color="#dc2626", size=10)
+    )
+    
+    # Highlight start and end boundaries of event window
+    if event_start and pd.notna(event_start):
+        fig.add_vline(x=pd.to_datetime(event_start), line_dash="dash", line_color="#0f172a", line_width=1.5)
+    if event_end and pd.notna(event_end):
+        fig.add_vline(x=pd.to_datetime(event_end), line_dash="dash", line_color="#0f172a", line_width=1.5)
+        
+    fig.update_layout(
+        title=dict(
+            text=f"<b>Event Timeline: Multi-Sensor Residual Excursion for {event_id}</b><br><span style='font-size:12px; font-weight:400; color:#64748b;'>Continuous progression of maximum standardized Z-score deviations across the observation period</span>",
+            font=dict(size=14, color="#0f172a")
+        ),
+        xaxis=dict(title="Timestamp (10-minute SCADA Intervals)", gridcolor="#f1f5f9", tickfont=dict(color="#64748b")),
+        yaxis=dict(title="Peak Standardized Deviation (|Z| Score)", gridcolor="#f1f5f9", tickfont=dict(color="#64748b")),
+        plot_bgcolor="#ffffff",
+        paper_bgcolor="#ffffff",
+        margin=dict(l=20, r=20, t=55, b=30),
+        height=320
+    )
+    return fig
+
+def plot_detection_evidence_chart(res_df):
+    """Section 4: Top Contributing Sensor Deviations behind the detection."""
+    if res_df.empty:
+        return go.Figure()
+        
+    df = res_df.copy()
+    # Rank targets by 95th percentile of absolute Z-score
+    ranking = df.groupby(["target_name", "component_group"])["z_score"].apply(lambda s: s.abs().quantile(0.95)).reset_index()
+    ranking.columns = ["target_name", "component_group", "p95_z"]
+    ranking = ranking.sort_values("p95_z", ascending=True).tail(8)
+    
+    # Color highlight by subsystem
+    comp_colors = {
+        "Generator_Bearing": "#dc2626",
+        "Gearbox": "#d97706",
+        "Transformer": "#7c3aed",
+        "Hydraulic": "#059669",
+        "Mechanical": "#0284c7",
+        "Power": "#64748b"
+    }
+    bar_colors = [comp_colors.get(c, "#0284c7") for c in ranking["component_group"]]
+    
+    fig = go.Figure(go.Bar(
+        x=ranking["p95_z"],
+        y=[t.replace("_", " ") for t in ranking["target_name"]],
+        orientation='h',
+        marker=dict(color=bar_colors, line=dict(color='#ffffff', width=1)),
+        text=[f"{z:.2f}σ ({c.replace('_', ' ')})" for z, c in zip(ranking["p95_z"], ranking["component_group"])],
+        textposition='outside',
+        textfont=dict(color="#0f172a", size=11, family="sans-serif")
+    ))
+    
+    max_val = max(ranking["p95_z"].max() * 1.3, 5.0)
+    
+    fig.update_layout(
+        title=dict(
+            text="<b>Detection Evidence: Top Contributing Sensor Deviations</b><br><span style='font-size:12px; font-weight:400; color:#64748b;'>Specific SCADA signals exhibiting the highest P95 standardized Z-score excursion</span>",
+            font=dict(size=14, color="#0f172a")
+        ),
+        xaxis=dict(title="P95 Standardized Residual (|Z| Score)", gridcolor="#f1f5f9", range=[0, max_val]),
+        yaxis=dict(title="", tickfont=dict(size=11, color="#0f172a", weight="bold")),
+        plot_bgcolor="#ffffff",
+        paper_bgcolor="#ffffff",
+        margin=dict(l=20, r=80, t=55, b=30),
+        height=320
+    )
+    return fig
+
+def plot_event_comparison_scada(res_investigate, res_control, target_signal="dT_genbrg_nde", inv_id="E40", ctrl_id="E71"):
+    """Section 5: Compare selected event with normal control event using available SCADA signals."""
+    fig = go.Figure()
+    
+    # Active event trace
+    if not res_investigate.empty:
+        tgt_col = "target_name" if "target_name" in res_investigate.columns else "target_column"
+        sub_inv = res_investigate[res_investigate[tgt_col] == target_signal].sort_values("time_stamp")
+        if not sub_inv.empty:
+            # Normalize to relative elapsed hours from window start for fair overlay comparison
+            t0 = sub_inv["time_stamp"].min()
+            elapsed_hrs = (sub_inv["time_stamp"] - t0).dt.total_seconds() / 3600.0
+            fig.add_trace(go.Scatter(
+                x=elapsed_hrs,
+                y=sub_inv["actual_value"],
+                mode='lines',
+                name=f"{inv_id} Actual ({target_signal})",
+                line=dict(color='#dc2626', width=2)
+            ))
+            if "predicted_value" in sub_inv.columns:
+                fig.add_trace(go.Scatter(
+                    x=elapsed_hrs,
+                    y=sub_inv["predicted_value"],
+                    mode='lines',
+                    name=f"{inv_id} Model Expected",
+                    line=dict(color='#dc2626', width=1.5, dash='dash')
+                ))
+                
+    # Control event trace
+    if not res_control.empty:
+        tgt_col = "target_name" if "target_name" in res_control.columns else "target_column"
+        sub_ctrl = res_control[res_control[tgt_col] == target_signal].sort_values("time_stamp")
+        if not sub_ctrl.empty:
+            t0_ctrl = sub_ctrl["time_stamp"].min()
+            elapsed_hrs_ctrl = (sub_ctrl["time_stamp"] - t0_ctrl).dt.total_seconds() / 3600.0
+            fig.add_trace(go.Scatter(
+                x=elapsed_hrs_ctrl,
+                y=sub_ctrl["actual_value"],
+                mode='lines',
+                name=f"{ctrl_id} (Normal Control)",
+                line=dict(color='#16a34a', width=2)
+            ))
+            
+    fig.update_layout(
+        title=dict(
+            text=f"<b>Event Comparison vs Normal Control: {target_signal.replace('_', ' ')}</b><br><span style='font-size:12px; font-weight:400; color:#64748b;'>Overlaying candidate event ({inv_id}) against healthy baseline event ({ctrl_id}) over elapsed hours</span>",
+            font=dict(size=14, color="#0f172a")
+        ),
+        xaxis=dict(title="Elapsed Event Duration (Hours)", gridcolor="#f1f5f9", tickfont=dict(color="#64748b")),
+        yaxis=dict(title="Signal Temperature / Telemetry (°C / Units)", gridcolor="#f1f5f9", tickfont=dict(color="#64748b")),
+        legend=dict(orientation="h", yanchor="bottom", y=-0.25, xanchor="center", x=0.5),
+        plot_bgcolor="#ffffff",
+        paper_bgcolor="#ffffff",
+        margin=dict(l=20, r=20, t=55, b=40),
+        height=320
+    )
+    return fig

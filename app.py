@@ -34,7 +34,13 @@ from src.dashboard_components import (
     render_condition_status_panel, plot_component_attribution_percentage,
     plot_actual_vs_expected, plot_zscore_residuals, plot_anomaly_trend,
     plot_aggregation_comparison, render_feature_contribution_table,
-    render_maintenance_recommendation
+    render_maintenance_recommendation,
+    render_fleet_health_summary, plot_turbine_health_comparison,
+    plot_fleet_condition_distribution, plot_subsystem_risk_summary,
+    plot_fleet_anomaly_trend, render_turbine_comparison_table,
+    render_turbine_cards_grid,
+    render_event_investigation_summary, plot_event_timeline,
+    plot_detection_evidence_chart, plot_event_comparison_scada
 )
 
 import importlib
@@ -155,66 +161,155 @@ st.sidebar.markdown(textwrap.dedent(f"""\
 
 
 # =============================================================================
-# PAGE 1: OVERVIEW / OPERATIONAL MONITORING (Section 8 Order)
+# PAGE 1: OVERVIEW / WIND FARM FLEET HEALTH DASHBOARD
 # =============================================================================
 if selected_page == nav_overview:
-    # 1. Quantitative KPI Summary Row (NO normal/abnormal badges inside KPI cards)
-    render_fleet_kpis(n_turbines=5, n_events=21, det_rate=90.9, far_rate=30.0)
+    # Prepare Fleet-Level Health Metrics and Aggregations across all monitored turbines
+    attr_matrix_all = load_attribution_matrix(model_key, selected_farm)
     
-    st.markdown("<br>", unsafe_allow_html=True)
-    
-    # 2. Dedicated Condition Status Panel (Below KPI row)
-    render_condition_status_panel(selected_turbine, selected_event, ev_score, threshold_val, score_margin, primary_comp, is_abnormal)
-    
-    # 3. Anomaly Score + Threshold Visual Timeline
-    fig_trend = plot_anomaly_trend(event_scores_df, strategy_key, threshold_val)
-    st.plotly_chart(fig_trend, use_container_width=True)
-    
-    st.markdown("<br>", unsafe_allow_html=True)
-    
-    # 4. Component Contribution Bar Chart & Actual vs Expected Telemetry
-    col_c1, col_c2 = st.columns(2)
-    
-    with col_c1:
-        comp_scores_all = load_component_scores(model_key, selected_farm)
-        ev_comp = comp_scores_all[comp_scores_all["independent_event_id"] == selected_event] if not comp_scores_all.empty else pd.DataFrame()
-        if not ev_comp.empty:
-            score_col = "component_p95" if strategy_key == "event_p95_score" else "component_score"
-            tot_sum = ev_comp[score_col].sum() if ev_comp[score_col].sum() > 0 else 1.0
-            comp_display_df = pd.DataFrame({
-                "component_group": ev_comp["component_group"],
-                "contribution_score": ev_comp[score_col],
-                "pct": (ev_comp[score_col] / tot_sum * 100.0)
+    # Merge event scores with attribution information
+    if not event_scores_df.empty:
+        if not attr_matrix_all.empty and "primary_component" in attr_matrix_all.columns:
+            fleet_merged = event_scores_df.merge(
+                attr_matrix_all[["independent_event_id", "primary_component", "primary_component_score"]],
+                on="independent_event_id",
+                how="left"
+            )
+        else:
+            fleet_merged = event_scores_df.copy()
+            fleet_merged["primary_component"] = "N/A"
+            fleet_merged["primary_component_score"] = 0.0
+            
+        all_turbines = sorted(fleet_merged["turbine_uid"].unique().tolist())
+        total_turbines = len(all_turbines)
+        total_events = len(fleet_merged["independent_event_id"].unique())
+        
+        # Build individual turbine summary metrics (latest vs peak evaluated states)
+        turb_summary_list = []
+        for t_uid in all_turbines:
+            t_events = fleet_merged[fleet_merged["turbine_uid"] == t_uid]
+            if "event_start" in t_events.columns:
+                t_latest = t_events.sort_values("event_start").iloc[-1]
+            else:
+                t_latest = t_events.iloc[-1]
+                
+            # Highest/peak severity event for this turbine
+            t_peak = t_events.loc[t_events[strategy_key].idxmax()]
+            
+            # Use current evaluation representation (peak event risk score across observation windows)
+            score_val = float(t_peak[strategy_key])
+            margin_val = score_val - threshold_val
+            
+            # Condition classification:
+            # - Anomalous: score >= threshold_val
+            # - Warning: score >= 0.90 * threshold_val and < threshold_val
+            # - Normal: score < 0.90 * threshold_val
+            if score_val >= threshold_val:
+                condition_label = "Anomalous"
+            elif score_val >= (0.90 * threshold_val):
+                condition_label = "Warning"
+            else:
+                condition_label = "Normal"
+                
+            primary_comp_name = str(t_peak.get("primary_component", "Transformer")).replace("_", " ")
+            if primary_comp_name == "nan" or not primary_comp_name:
+                primary_comp_name = "Transformer"
+                
+            turb_summary_list.append({
+                "turbine_uid": t_uid,
+                "score": score_val,
+                "score_str": f"{score_val:.4f}",
+                "threshold": threshold_val,
+                "threshold_str": f"{threshold_val:.4f}",
+                "condition": condition_label,
+                "primary_subsystem": primary_comp_name,
+                "evaluation_status": "Evaluated (LOEO Fold)",
+                "events_monitored": len(t_events),
+                "score_margin": margin_val,
+                "score_margin_str": f"{margin_val:+.4f}"
             })
-            fig_comp = plot_component_attribution_percentage(comp_display_df, primary_comp)
-            st.plotly_chart(fig_comp, use_container_width=True)
             
-    with col_c2:
-        res_df = load_event_residuals(model_key, selected_event, selected_farm)
-        if not res_df.empty:
-            tgt_col = "target_name" if "target_name" in res_df.columns else "target_column"
-            top_target = res_df[tgt_col].iloc[0] if tgt_col in res_df.columns else "dT_genbrg_nde"
-            fig_act = plot_actual_vs_expected(res_df, top_target)
-            st.plotly_chart(fig_act, use_container_width=True)
-            
+        turb_summary_df = pd.DataFrame(turb_summary_list)
+        
+        # Count condition categories
+        normal_count = int((turb_summary_df["condition"] == "Normal").sum())
+        warning_count = int((turb_summary_df["condition"] == "Warning").sum())
+        anomalous_count = int((turb_summary_df["condition"] == "Anomalous").sum())
+    else:
+        total_turbines = 5
+        normal_count = 0
+        warning_count = 0
+        anomalous_count = 5
+        total_events = 21
+        turb_summary_df = pd.DataFrame()
+        fleet_merged = pd.DataFrame()
+
+    # -------------------------------------------------------------------------
+    # 1. FLEET HEALTH SUMMARY (5 KPI CARDS ROW)
+    # -------------------------------------------------------------------------
+    render_fleet_health_summary(
+        total_turbines=total_turbines,
+        normal_count=normal_count,
+        warning_count=warning_count,
+        anomalous_count=anomalous_count,
+        total_events=total_events
+    )
+    
     st.markdown("<br>", unsafe_allow_html=True)
     
-    # 5. Top Contributing Measurements (Human-Readable Descriptions First)
-    feat_rank_df = load_feature_ranking(model_key, selected_farm)
-    render_feature_contribution_table(feat_rank_df)
+    # -------------------------------------------------------------------------
+    # 2 & 3. TURBINE HEALTH COMPARISON & FLEET CONDITION DISTRIBUTION
+    # -------------------------------------------------------------------------
+    col_comp, col_dist = st.columns([6, 4])
+    with col_comp:
+        fig_turb_comp = plot_turbine_health_comparison(turb_summary_df, threshold_val)
+        st.plotly_chart(fig_turb_comp, use_container_width=True)
+        
+    with col_dist:
+        fig_dist = plot_fleet_condition_distribution(normal_count, warning_count, anomalous_count)
+        st.plotly_chart(fig_dist, use_container_width=True)
+        
+    st.markdown("<br>", unsafe_allow_html=True)
     
-    # 6. Maintenance Inspection Guidance Directive
-    top_feat_name = feat_rank_df.iloc[0]["target_column"] if not feat_rank_df.empty else "dT_genbrg_nde"
-    render_maintenance_recommendation(primary_comp, top_feat_name)
+    # -------------------------------------------------------------------------
+    # 4 & 5. SUBSYSTEM RISK SUMMARY & FLEET ANOMALY TREND
+    # -------------------------------------------------------------------------
+    col_risk, col_trend = st.columns([4, 6])
+    with col_risk:
+        fig_subsystem = plot_subsystem_risk_summary(attr_matrix_all)
+        st.plotly_chart(fig_subsystem, use_container_width=True)
+        
+    with col_trend:
+        fig_fleet_trend = plot_fleet_anomaly_trend(fleet_merged, strategy_key, threshold_val)
+        st.plotly_chart(fig_fleet_trend, use_container_width=True)
+        
+    st.markdown("<br>", unsafe_allow_html=True)
     
-    # 7. Technical Information Accordion
-    with st.expander("🔬 Technical Model & Validation Details (NBM Residuals & Z-Scores)"):
+    # -------------------------------------------------------------------------
+    # 6. TURBINE PERFORMANCE & CONDITION ASSET VIEW (CARDS & TABLE)
+    # -------------------------------------------------------------------------
+    st.markdown("<br>", unsafe_allow_html=True)
+    c_title, c_toggle = st.columns([7, 3])
+    with c_title:
+        st.markdown("<div style='font-size:18px; font-weight:800; color:#0f172a;'>Turbine Performance & Asset Health</div>", unsafe_allow_html=True)
+        st.markdown("<div style='font-size:12px; color:#64748b; margin-top:-2px;'>Multi-asset operational condition comparison across Wind Farm A</div>", unsafe_allow_html=True)
+    with c_toggle:
+        view_mode = st.radio("Display View", ["Cards", "Table"], horizontal=True, label_visibility="collapsed")
+        
+    st.markdown("<div style='margin-top:10px;'></div>", unsafe_allow_html=True)
+    
+    if view_mode == "Cards":
+        render_turbine_cards_grid(turb_summary_df)
+    else:
+        render_turbine_comparison_table(turb_summary_df)
+    
+    # Technical information note for reviewer
+    with st.expander("🔬 Reviewer Technical Note — Fleet-Level Synthesis"):
         st.markdown(textwrap.dedent(f"""\
-        - **Normal Behaviour Model (NBM):** `{selected_model_name}` trained on healthy SCADA operational baseline (`status_type_id = 0`).
-        - **Validation Protocol:** 21 Independent Leave-One-Event-Out (LOEO) validation folds.
-        - **Residual Standardisation:** Standardized Z-Score Z = (Y - Y_pred) / sigma_train.
-        - **Calibrated LOEO Decision Threshold:** `{threshold_val:.4f}` (optimizes ROC-AUC / PR-AUC trade-off).
-        - **Current Event Raw Anomaly Score:** `{ev_score:.4f}` (`{score_margin:+.4f}` margin).
+        - **Fleet Scope:** Full wind farm aggregation across {total_turbines} utility-scale assets evaluated on {total_events} out-of-fold LOEO windows.
+        - **Condition Classification:** Evaluated against calibrated threshold limit `τ = {threshold_val:.4f}`. Warning envelope defined as `0.90 × τ` to `1.00 × τ`.
+        - **Subsystem Deviation Mapping:** Root-cause subsystem attributions are extracted directly from the multi-sensor standardized residual matrix.
+        - **Individual Asset Deep-Dive:** Detailed single-event diagnostics and individual sensor telemetry are segregated into **Live Monitoring**, **Anomaly Events**, and **Component Analysis**.
         """))
 
 # =============================================================================
@@ -240,39 +335,221 @@ elif selected_page == nav_live:
         st.info("Time-series telemetry residuals data unavailable for selected event.")
 
 # =============================================================================
-# PAGE 3: ANOMALY EVENTS (DEEP-DIVE INVESTIGATION)
+# PAGE 3: ANOMALY EVENTS (HISTORICAL EVENT INVESTIGATION MODULE)
 # =============================================================================
 elif selected_page == nav_anomaly:
-    render_condition_status_panel(selected_turbine, selected_event, ev_score, threshold_val, score_margin, primary_comp, is_abnormal)
+    # -------------------------------------------------------------------------
+    # 1. EVENT DOSSIER PREPARATION & DATA LINKAGE
+    # -------------------------------------------------------------------------
+    attr_df = load_attribution_matrix(model_key, selected_farm)
     
-    st.markdown("### Event Physical Context & Ground-Truth Record")
-    ev_desc_row = event_index_df[event_index_df["independent_event_id"] == selected_event] if not event_index_df.empty else pd.DataFrame()
-    if not ev_desc_row.empty:
-        r = ev_desc_row.iloc[0]
-        st.markdown(textwrap.dedent(f"""\
-        <div class="section-card">
-            <div style="display:grid; grid-template-columns: repeat(3, 1fr); gap:16px;">
-                <div>
-                    <div style="font-size:11px; color:#64748b; font-weight:700;">TURBINE ASSET</div>
-                    <div style="font-size:16px; font-weight:700; color:#0f172a;">{r.get('turbine_uid', selected_turbine)}</div>
-                </div>
-                <div>
-                    <div style="font-size:11px; color:#64748b; font-weight:700;">GROUND-TRUTH LABEL</div>
-                    <div style="font-size:16px; font-weight:700; color:#0f172a;">{r.get('event_label', 'anomaly')}</div>
-                </div>
-                <div>
-                    <div style="font-size:11px; color:#64748b; font-weight:700;">HISTORICAL LOG</div>
-                    <div style="font-size:14px; color:#334155;">{r.get('event_description', 'Thermal deviation event')}</div>
-                </div>
-            </div>
-        </div>
-        """), unsafe_allow_html=True)
+    # Merge event index, scores and attribution data into comprehensive investigation frame
+    if not event_index_df.empty and not event_scores_df.empty:
+        investigation_df = event_index_df.merge(
+            event_scores_df[["independent_event_id", strategy_key, "persistence_score", "n_valid_observations"]],
+            on="independent_event_id",
+            how="left"
+        )
+        if not attr_df.empty:
+            investigation_df = investigation_df.merge(
+                attr_df[["independent_event_id", "primary_component", "primary_component_score"]],
+                on="independent_event_id",
+                how="left"
+            )
+        else:
+            investigation_df["primary_component"] = "Transformer"
+            investigation_df["primary_component_score"] = 0.0
+            
+        investigation_df["score"] = investigation_df[strategy_key]
+        investigation_df["pred_condition"] = investigation_df["score"].apply(
+            lambda s: "Anomaly" if s >= threshold_val else "Normal"
+        )
+        # Classification correctness: ground-truth vs model prediction
+        investigation_df["is_correct"] = (
+            investigation_df["pred_condition"].str.lower() == investigation_df["event_label"].str.lower()
+        )
+        investigation_df["result_status"] = investigation_df["is_correct"].map(
+            lambda c: "Correct (Match)" if c else "Discrepancy"
+        )
+        investigation_df["clean_desc"] = investigation_df["event_description"].fillna("Normal Baseline Control Period")
+    else:
+        investigation_df = pd.DataFrame()
+
+    # -------------------------------------------------------------------------
+    # 2. ADVANCED EVENT INVESTIGATION FILTERS
+    # -------------------------------------------------------------------------
+    st.markdown("<div style='font-size:18px; font-weight:800; color:#0f172a;'>Historical Event Investigation & Forensic Audit</div>", unsafe_allow_html=True)
+    st.markdown("<div style='font-size:12px; color:#64748b; margin-top:-2px; margin-bottom:12px;'>Audit event physical records, ground-truth labels vs model predictions, and multi-sensor causal evidence.</div>", unsafe_allow_html=True)
+    
+    with st.container(border=True):
+        st.markdown("<div style='font-size:11px; font-weight:700; color:#64748b; text-transform:uppercase; letter-spacing:0.8px; margin-bottom:6px;'>EVENT REGISTER FILTERS</div>", unsafe_allow_html=True)
+        col_f1, col_f2, col_f3, col_f4 = st.columns(4)
         
-    feat_rank_df = load_feature_ranking(model_key, selected_farm)
-    render_feature_contribution_table(feat_rank_df)
+        all_turb_options = ["All Turbines"] + sorted(investigation_df["turbine_uid"].unique().tolist()) if not investigation_df.empty else ["All Turbines"]
+        all_type_options = ["All Event Types", "Anomaly Events", "Normal Control Windows"]
+        all_sub_options = ["All Subsystems"] + sorted(investigation_df["primary_component"].dropna().unique().tolist()) if not investigation_df.empty else ["All Subsystems"]
+        all_res_options = ["All Results", "Correct (Match)", "Discrepancy"]
+        
+        with col_f1:
+            sel_filter_turb = st.selectbox("Filter Turbine", all_turb_options, index=0)
+        with col_f2:
+            sel_filter_type = st.selectbox("Ground-Truth Type", all_type_options, index=0)
+        with col_f3:
+            sel_filter_sub = st.selectbox("Associated Subsystem", all_sub_options, index=0)
+        with col_f4:
+            sel_filter_res = st.selectbox("Classification Result", all_res_options, index=0)
+            
+    # Apply filtering to table view
+    filtered_events_df = investigation_df.copy() if not investigation_df.empty else pd.DataFrame()
+    if not filtered_events_df.empty:
+        if sel_filter_turb != "All Turbines":
+            filtered_events_df = filtered_events_df[filtered_events_df["turbine_uid"] == sel_filter_turb]
+        if sel_filter_type == "Anomaly Events":
+            filtered_events_df = filtered_events_df[filtered_events_df["event_label"] == "anomaly"]
+        elif sel_filter_type == "Normal Control Windows":
+            filtered_events_df = filtered_events_df[filtered_events_df["event_label"] == "normal"]
+        if sel_filter_sub != "All Subsystems":
+            filtered_events_df = filtered_events_df[filtered_events_df["primary_component"] == sel_filter_sub]
+        if sel_filter_res != "All Results":
+            filtered_events_df = filtered_events_df[filtered_events_df["result_status"] == sel_filter_res]
+
+    # Active investigated event selector (defaults to selected_event from global bar if present)
+    available_candidate_events = filtered_events_df["independent_event_id"].tolist() if not filtered_events_df.empty else investigation_df["independent_event_id"].tolist()
+    default_inv_idx = 0
+    if selected_event in available_candidate_events:
+        default_inv_idx = available_candidate_events.index(selected_event)
+        
+    c_sel1, c_sel2 = st.columns([4, 6])
+    with c_sel1:
+        active_investigate_id = st.selectbox(
+            "Select Target Event for Forensic Investigation",
+            options=available_candidate_events,
+            index=default_inv_idx,
+            help="Choose any event window to inspect its timeline, residual deviations, and ground truth record."
+        )
+        
+    # Retrieve row details for the active event
+    active_row = investigation_df[investigation_df["independent_event_id"] == active_investigate_id].iloc[0] if not investigation_df.empty else None
     
-    top_feat_name = feat_rank_df.iloc[0]["target_column"] if not feat_rank_df.empty else "dT_genbrg_nde"
-    render_maintenance_recommendation(primary_comp, top_feat_name)
+    if active_row is not None:
+        inv_turbine = active_row["turbine_uid"]
+        inv_score = float(active_row["score"])
+        inv_gt = str(active_row["event_label"])
+        inv_pred = str(active_row["pred_condition"])
+        inv_correct = bool(active_row["is_correct"])
+        inv_desc = str(active_row["clean_desc"])
+        inv_comp = str(active_row["primary_component"])
+        inv_start = active_row.get("event_start", None)
+        inv_end = active_row.get("event_end", None)
+    else:
+        inv_turbine = selected_turbine
+        inv_score = ev_score
+        inv_gt = ev_label
+        inv_pred = "Anomaly" if is_abnormal else "Normal"
+        inv_correct = (inv_gt.lower() == inv_pred.lower())
+        inv_desc = "Turbine SCADA Evaluation Period"
+        inv_comp = primary_comp
+        inv_start = None
+        inv_end = None
+
+    # -------------------------------------------------------------------------
+    # 3. DETECTION SUMMARY & EVENT DETAILS (SECTION 6 & 7)
+    # -------------------------------------------------------------------------
+    render_event_investigation_summary(
+        event_id=active_investigate_id,
+        turbine_uid=inv_turbine,
+        score=inv_score,
+        threshold=threshold_val,
+        gt_label=inv_gt,
+        pred_condition=inv_pred,
+        is_correct=inv_correct,
+        category_desc=inv_desc,
+        primary_comp=inv_comp
+    )
+    
+    # -------------------------------------------------------------------------
+    # 4. EVENT TIMELINE & DETECTION EVIDENCE (SECTION 3 & 4)
+    # -------------------------------------------------------------------------
+    res_inv = load_event_residuals(model_key, active_investigate_id, selected_farm)
+    
+    c_time, c_evid = st.columns([6, 4])
+    with c_time:
+        fig_timeline = plot_event_timeline(res_inv, active_investigate_id, inv_start, inv_end, threshold_val)
+        st.plotly_chart(fig_timeline, use_container_width=True)
+        
+    with c_evid:
+        fig_evidence = plot_detection_evidence_chart(res_inv)
+        st.plotly_chart(fig_evidence, use_container_width=True)
+        
+    st.markdown("<br>", unsafe_allow_html=True)
+    
+    # -------------------------------------------------------------------------
+    # 5. EVENT COMPARISON WITH NORMAL CONTROL BASELINE (SECTION 5)
+    # -------------------------------------------------------------------------
+    st.markdown("<div style='font-size:16px; font-weight:800; color:#0f172a;'>Comparative Analysis: Event vs Normal Control Baseline</div>", unsafe_allow_html=True)
+    st.markdown("<div style='font-size:12px; color:#64748b; margin-top:-2px; margin-bottom:12px;'>Evaluate how the investigated event compares to a verified healthy control window across identical telemetry signals.</div>", unsafe_allow_html=True)
+    
+    # Identify available normal control events for comparison
+    normal_controls = investigation_df[investigation_df["event_label"] == "normal"]["independent_event_id"].tolist() if not investigation_df.empty else ["E71"]
+    control_candidate = "E71" if "E71" in normal_controls and active_investigate_id != "E71" else (normal_controls[0] if normal_controls else "E71")
+    
+    c_ctrl1, c_ctrl2 = st.columns([4, 6])
+    with c_ctrl1:
+        sel_control_id = st.selectbox(
+            "Reference Control Event Window",
+            options=normal_controls,
+            index=normal_controls.index(control_candidate) if control_candidate in normal_controls else 0
+        )
+        
+    # Get available target signals for comparison
+    available_targets_compare = ["dT_genbrg_nde", "dT_gbx_brg", "dT_hyd_oil", "dT_trafo", "power_curve_dev", "sensor_5_std"]
+    if not res_inv.empty:
+        tgt_col = "target_name" if "target_name" in res_inv.columns else "target_column"
+        available_targets_compare = sorted(res_inv[tgt_col].unique().tolist())
+        
+    with c_ctrl2:
+        sel_compare_signal = st.selectbox("Telemetry Signal to Compare", options=available_targets_compare, index=0)
+        
+    res_ctrl = load_event_residuals(model_key, sel_control_id, selected_farm)
+    fig_comp_overlay = plot_event_comparison_scada(res_inv, res_ctrl, target_signal=sel_compare_signal, inv_id=active_investigate_id, ctrl_id=sel_control_id)
+    st.plotly_chart(fig_comp_overlay, use_container_width=True)
+    
+    st.markdown("<br>", unsafe_allow_html=True)
+    
+    # -------------------------------------------------------------------------
+    # 6. EVENT REGISTER (SECTION 1 & 2)
+    # -------------------------------------------------------------------------
+    st.markdown("<div style='font-size:16px; font-weight:800; color:#0f172a;'>Comprehensive Event Register & Ground-Truth Audit Log</div>", unsafe_allow_html=True)
+    st.markdown("<p style='font-size:12px; color:#64748b; margin-top:-4px;'>Audit table of all evaluated events. Highlights ground-truth fault status against NBM model decisions without equating statistical variance to physical damage.</p>", unsafe_allow_html=True)
+    
+    if not filtered_events_df.empty:
+        display_reg_df = filtered_events_df[[
+            "independent_event_id", "turbine_uid", "event_start", "event_end",
+            "event_label", "score", "pred_condition", "result_status",
+            "primary_component", "clean_desc"
+        ]].copy()
+        
+        display_reg_df["score"] = display_reg_df["score"].map(lambda s: f"{s:.4f}")
+        display_reg_df = display_reg_df.rename(columns={
+            "independent_event_id": "Event ID",
+            "turbine_uid": "Turbine ID",
+            "event_start": "Start Time",
+            "event_end": "End Time",
+            "event_label": "Ground-Truth Label",
+            "score": "P95 Anomaly Score",
+            "pred_condition": "Model Condition",
+            "result_status": "Classification Outcome",
+            "primary_component": "Leading Subsystem",
+            "clean_desc": "Historical Category / Log"
+        })
+        
+        st.dataframe(
+            display_reg_df,
+            use_container_width=True,
+            hide_index=True
+        )
+    else:
+        st.info("No events match the selected filter criteria.")
 
 # =============================================================================
 # PAGE 4: COMPONENT ANALYSIS
