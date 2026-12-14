@@ -118,16 +118,16 @@ Future machine learning data preparation will be managed via `src/prepare_data.p
 
 Below is the complete list of files created during this phase and their exact disk locations:
 
-1. **Master Cleaned Dataset:** [`cleaned_data/cleaned_scada_data.parquet`](file:///c:/Users/harit/Downloads/WIND_TURBINE_DATASET/cleaned_data/cleaned_scada_data.parquet)
+1. **Master Cleaned Dataset:** [`cleaned_data/cleaned_scada_data.parquet`](cleaned_data/cleaned_scada_data.parquet)
 2. **Per-Asset Cleaned Files:**
-   * [`cleaned_data/asset_0.parquet`](file:///c:/Users/harit/Downloads/WIND_TURBINE_DATASET/cleaned_data/asset_0.parquet)
-   * [`cleaned_data/asset_10.parquet`](file:///c:/Users/harit/Downloads/WIND_TURBINE_DATASET/cleaned_data/asset_10.parquet)
-   * [`cleaned_data/asset_11.parquet`](file:///c:/Users/harit/Downloads/WIND_TURBINE_DATASET/cleaned_data/asset_11.parquet)
-   * [`cleaned_data/asset_13.parquet`](file:///c:/Users/harit/Downloads/WIND_TURBINE_DATASET/cleaned_data/asset_13.parquet)
-   * [`cleaned_data/asset_21.parquet`](file:///c:/Users/harit/Downloads/WIND_TURBINE_DATASET/cleaned_data/asset_21.parquet)
+   * [`cleaned_data/asset_0.parquet`](cleaned_data/asset_0.parquet)
+   * [`cleaned_data/asset_10.parquet`](cleaned_data/asset_10.parquet)
+   * [`cleaned_data/asset_11.parquet`](cleaned_data/asset_11.parquet)
+   * [`cleaned_data/asset_13.parquet`](cleaned_data/asset_13.parquet)
+   * [`cleaned_data/asset_21.parquet`](cleaned_data/asset_21.parquet)
 3. **Project Directories:**
    * `analysis_data/`
    * `reports/`
-4. **Excel Inspection Workbook:** [`reports/data_preview.xlsx`](file:///c:/Users/harit/Downloads/WIND_TURBINE_DATASET/reports/data_preview.xlsx)
-5. **Data Preparation Framework Script:** [`src/prepare_data.py`](file:///c:/Users/harit/Downloads/WIND_TURBINE_DATASET/src/prepare_data.py)
-6. **Data Organization Report:** [`reports/data_organization_report.md`](file:///c:/Users/harit/Downloads/WIND_TURBINE_DATASET/reports/data_organization_report.md)
+4. **Excel Inspection Workbook:** [`reports/data_preview.xlsx`](reports/data_preview.xlsx)
+5. **Data Preparation Framework Script:** [`src/prepare_data.py`](src/prepare_data.py)
+6. **Data Organization Report:** [`reports/data_organization_report.md`](reports/data_organization_report.md)
